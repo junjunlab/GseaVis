@@ -63,6 +63,66 @@ is.sorted <- function(...) {
     gsv_internal("is.sorted", c("DOSE", "clusterProfiler"))(...)
 }
 
+## ---------------------------------------------------------------------------
+## gseaScores(): the weighted running-sum enrichment score used by gsInfo() /
+## gsInfoNew().  `enrichit` ships a C++ version of it, DOSE keeps a pure-R
+## copy, but *not every release of enrichit has it* (0.0.4 for instance has
+## neither the function nor the binding), which used to make gseaNb() fail with
+##
+##     Error in get(x, envir = ns, inherits = FALSE) : object 'gseaScores' not found
+##
+## So: use enrichit when available, otherwise DOSE, otherwise the local
+## implementation below (identical results, ~1e-15 rounding difference).
+## ---------------------------------------------------------------------------
+gsv_gseaScores <- function() {
+    for (pkg in c("enrichit", "DOSE")) {
+        f <- tryCatch(getFromNamespace("gseaScores", pkg), error = function(e) NULL)
+        if (is.function(f)) {
+            return(f)
+        }
+    }
+    gseaScores_local
+}
+
+## Pure-R fallback, same algorithm/signature as enrichit::gseaScores().
+## `position` is 1 for genes of the gene set (the barcode ticks in gseaNb).
+gseaScores_local <- function(geneList, geneSet, exponent = 1, fortify = FALSE) {
+    geneSet <- intersect(geneSet, names(geneList))
+    N <- length(geneList)
+    Nh <- length(geneSet)
+
+    if (Nh == 0) {
+        if (fortify) {
+            return(data.frame(x = seq_along(geneList),
+                              runningScore = rep(0, N),
+                              position = rep(0, N)))
+        }
+        return(0)
+    }
+
+    hits <- names(geneList) %in% geneSet
+
+    Phit <- numeric(N)
+    Phit[hits] <- abs(geneList[hits])^exponent
+    Phit <- cumsum(Phit / sum(Phit))
+
+    Pmiss <- numeric(N)
+    Pmiss[!hits] <- 1 / (N - Nh)
+    Pmiss <- cumsum(Pmiss)
+
+    runningScore <- Phit - Pmiss
+    max.ES <- max(runningScore)
+    min.ES <- min(runningScore)
+    ES <- if (abs(max.ES) > abs(min.ES)) max.ES else min.ES
+
+    if (fortify) {
+        return(data.frame(x = seq_along(runningScore),
+                          runningScore = runningScore,
+                          position = as.integer(hits)))
+    }
+    ES
+}
+
 ## Turn a character OrgDb name (e.g. "org.Hs.eg.db") into the OrgDb object.
 gsv_load_orgdb <- function(OrgDb) {
     if (!is.character(OrgDb)) {

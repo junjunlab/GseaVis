@@ -9,7 +9,7 @@
 
 # define function
 gsInfo <- function(object, geneSetID) {
-  gseaScores <- utils::getFromNamespace("gseaScores", "enrichit")
+  gseaScores <- gsv_gseaScores()
 
   geneList <- object@geneList
 
